@@ -1,9 +1,8 @@
-﻿.venv/
+.venv/
 .env
 __pycache__/
 *.py[cod]
 .pytest_cache/
-chroma_db/
 chroma_db_backup/
 chroma_db_incomplete*/
 chroma_db_old/
