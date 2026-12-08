@@ -4,7 +4,8 @@ import os
 import chromadb
 from dotenv import load_dotenv
 from google import genai
-from sentence_transformers import SentenceTransformer
+
+from embedding_utils import embed_texts
 
 
 # ==========================================
@@ -23,14 +24,10 @@ if not API_KEY:
 CHROMA_PATH = "chroma_db"
 COLLECTION_NAME = "zaio_handbook"
 
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 N_RESULTS = 10
 
-# ChromaDB default distance metric is squared L2.
-# This is an initial threshold; we will validate it
-# using the test questions.
 MAX_DISTANCE = 1.3
 
 FALLBACK_ANSWER = (
@@ -56,12 +53,6 @@ collection = client.get_collection(
     name=COLLECTION_NAME
 )
 
-print("Loading embedding model...")
-
-model = SentenceTransformer(
-    EMBEDDING_MODEL
-)
-
 print("RAG assistant initialized successfully!")
 
 
@@ -78,9 +69,10 @@ def retrieve_relevant_chunks(question, n_results=N_RESULTS):
     if collection.count() == 0:
         return []
 
-    question_embedding = model.encode(
-        [question]
-    ).tolist()
+    question_embedding = embed_texts(
+        [question],
+        task_type="RETRIEVAL_QUERY"
+    )
 
     results = collection.query(
         query_embeddings=question_embedding,
@@ -106,20 +98,17 @@ def retrieve_relevant_chunks(question, n_results=N_RESULTS):
 
         metadata = metadata or {}
 
-        # Ignore irrelevant chunks
         if distance > MAX_DISTANCE:
             continue
 
         source_type = metadata.get("source")
 
-        # Handbook source
         if source_type == "Handbook":
 
             page = metadata.get("page")
 
             source = f"Student Handbook - Page {page}"
 
-        # Website source
         elif source_type == "Website":
 
             source = metadata.get("url")
@@ -142,12 +131,9 @@ def retrieve_relevant_chunks(question, n_results=N_RESULTS):
 # ==========================================
 
 def generate_answer(question, retrieved_chunks):
-    """
-    Generate an answer using retrieved information only.
-    """
+    """Generate an answer using retrieved information only."""
 
     if not retrieved_chunks:
-
         return {
             "answer": FALLBACK_ANSWER,
             "source": []
@@ -211,15 +197,12 @@ ANSWER:
     if not answer:
         answer = FALLBACK_ANSWER
 
-    # Identify whether the answer was refused
     if FALLBACK_ANSWER.lower() in answer.lower():
-
         return {
             "answer": FALLBACK_ANSWER,
             "source": []
         }
 
-    # Return the sources used for the retrieved context
     sources = list(dict.fromkeys(
         chunk["source"]
         for chunk in retrieved_chunks
@@ -236,10 +219,7 @@ ANSWER:
 # ==========================================
 
 def ask_question(question):
-    """
-    Retrieve information and generate an answer
-    from the combined knowledge base.
-    """
+    """Retrieve information and generate an answer."""
 
     question = question.strip()
 
@@ -251,12 +231,10 @@ def ask_question(question):
 
     chunks = retrieve_relevant_chunks(question)
 
-    result = generate_answer(
+    return generate_answer(
         question,
         chunks
     )
-
-    return result
 
 
 # ==========================================
@@ -287,9 +265,8 @@ if __name__ == "__main__":
         print("\nSOURCE:")
 
         if result["source"]:
-
             for source in result["source"]:
                 print(source)
-
         else:
             print("No source found.")
+

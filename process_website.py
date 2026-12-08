@@ -7,10 +7,14 @@ from urllib.parse import urljoin, urlparse, urldefrag
 import requests
 import chromadb
 from bs4 import BeautifulSoup
-from sentence_transformers import SentenceTransformer
+
+from embedding_utils import embed_texts
 
 
-# Configuration
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
 START_URL = "https://www.zaio.io/"
 ALLOWED_DOMAINS = {"www.zaio.io", "zaio.io"}
 
@@ -21,8 +25,10 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
 MAX_PAGES = 50
 
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
+# ==========================================
+# CLEAN URL
+# ==========================================
 
 def clean_url(url):
     """Remove fragments and query strings from URLs."""
@@ -45,8 +51,12 @@ def clean_url(url):
     return url.rstrip("/") or START_URL
 
 
+# ==========================================
+# EXTRACT PAGE
+# ==========================================
+
 def extract_page(url, session):
-    """Download a page and extract its useful text and links."""
+    """Download a page and extract useful text and links."""
 
     try:
         response = session.get(url, timeout=20)
@@ -57,14 +67,12 @@ def extract_page(url, session):
 
         soup = BeautifulSoup(response.text, "html.parser")
 
-        # Remove unnecessary website elements
         for element in soup.select(
             "nav, header, footer, aside, script, style, "
             "noscript, svg, iframe, form"
         ):
             element.decompose()
 
-        # Prefer the main content area
         content = (
             soup.find("main")
             or soup.find("article")
@@ -74,17 +82,18 @@ def extract_page(url, session):
         if not content:
             return None, []
 
-        title = soup.title.get_text(strip=True) if soup.title else url
+        title = (
+            soup.title.get_text(strip=True)
+            if soup.title else url
+        )
 
         text = content.get_text(separator=" ", strip=True)
 
-        # Clean unnecessary whitespace
         text = re.sub(r"\s+", " ", text)
         text = re.sub(r"\s+([.,!?;:])", r"\1", text)
 
         extracted_text = f"Page title: {title}\n{text}"
 
-        # Collect internal links
         links = []
 
         for link in soup.find_all("a", href=True):
@@ -101,8 +110,12 @@ def extract_page(url, session):
         return None, []
 
 
+# ==========================================
+# CRAWL WEBSITE
+# ==========================================
+
 def crawl_website():
-    """Crawl publicly accessible pages on the ZAIO website."""
+    """Crawl publicly accessible ZAIO website pages."""
 
     session = requests.Session()
 
@@ -134,14 +147,17 @@ def crawl_website():
             })
 
         for link in links:
-            if link not in visited:
-                if link not in queue:
-                    queue.append(link)
+            if link not in visited and link not in queue:
+                queue.append(link)
 
     session.close()
 
     return documents
 
+
+# ==========================================
+# SPLIT INTO CHUNKS
+# ==========================================
 
 def split_into_chunks(documents):
     """Split website content into overlapping chunks."""
@@ -175,37 +191,36 @@ def split_into_chunks(documents):
     return chunks
 
 
+# ==========================================
+# STORE WEBSITE EMBEDDINGS
+# ==========================================
+
 def store_website_embeddings(chunks):
-    """Generate embeddings and store website content in ChromaDB."""
+    """Generate Gemini embeddings and store website content."""
 
-    print("Loading embedding model...")
-
-    model = SentenceTransformer(EMBEDDING_MODEL)
-
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    client = chromadb.PersistentClient(
+        path=CHROMA_PATH
+    )
 
     collection = client.get_or_create_collection(
         name=COLLECTION_NAME
     )
 
-    # Remove previous website records before rebuilding
-    existing = collection.get(
-        where={"source": "Website"}
-    )
-
-    if existing["ids"]:
-        collection.delete(ids=existing["ids"])
-
     if not chunks:
         print("No website content was extracted.")
         return collection.count()
 
-    texts = [chunk["text"] for chunk in chunks]
+    texts = [
+        chunk["text"]
+        for chunk in chunks
+    ]
 
-    embeddings = model.encode(
+    print("Generating Gemini website embeddings...")
+
+    embeddings = embed_texts(
         texts,
-        show_progress_bar=True
-    ).tolist()
+        task_type="RETRIEVAL_DOCUMENT"
+    )
 
     ids = [
         hashlib.sha256(
@@ -233,13 +248,19 @@ def store_website_embeddings(chunks):
     return collection.count()
 
 
+# ==========================================
+# MAIN FUNCTION
+# ==========================================
+
 def main():
 
     print("Starting ZAIO website crawler...")
 
     documents = crawl_website()
 
-    print(f"\nPages successfully extracted: {len(documents)}")
+    print(
+        f"\nPages successfully extracted: {len(documents)}"
+    )
 
     print("Splitting website content into chunks...")
 
@@ -251,8 +272,8 @@ def main():
 
     total = store_website_embeddings(chunks)
 
-    print(f"\nSuccessfully stored website content!")
-    print(f"Total chunks in ChromaDB: {total}")
+    print("\nSuccessfully stored website content!")
+    print(f"Total records in ChromaDB: {total}")
 
 
 if __name__ == "__main__":
